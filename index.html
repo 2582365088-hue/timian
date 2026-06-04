@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>护甲·体面 | 就算在冷宫也要体面</title>
+<style>
+  :root {
+    --wall-red: #6B1D1D;
+    --gild: #D4A574;
+    --gold: #C9974A;
+    --dark: #1a0a0a;
+    --jade: #7BA686;
+    --ink: #2c1810;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--dark);
+    font-family: 'STSong', 'Songti SC', 'Noto Serif SC', 'SimSun', serif;
+    overflow: hidden;
+    height: 100dvh;
+    width: 100vw;
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* ── 主画面容器 ── */
+  #main-container {
+    position: relative;
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+  }
+
+  /* ── 摄像头背景 ── */
+  #video {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1); /* 镜像 */
+  }
+
+  /* ── AR 护甲渲染层 ── */
+  #ar-canvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    z-index: 10;
+  }
+
+  /* ── 顶部标题栏 ── */
+  #top-bar {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    z-index: 20;
+    padding: calc(14px + var(--safe-top)) 18px 14px;
+    background: linear-gradient(180deg, rgba(26,10,10,0.95) 0%, rgba(26,10,10,0.7) 60%, transparent 100%);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  #app-title {
+    font-size: clamp(1.1rem, 4vw, 1.6rem);
+    color: var(--gild);
+    letter-spacing: 0.15em;
+    text-shadow: 0 0 20px rgba(212,165,116,0.5);
+  }
+  #app-subtitle {
+    font-size: clamp(0.6rem, 2.2vw, 0.75rem);
+    color: #a08060;
+    letter-spacing: 0.1em;
+  }
+
+  /* ── 冷宫指数 ── */
+  #cold-palace-badge {
+    position: absolute;
+    top: calc(90px + var(--safe-top));
+    right: 12px;
+    z-index: 20;
+    background: rgba(26,10,10,0.85);
+    border: 1px solid var(--gild);
+    border-radius: 12px;
+    padding: 10px 14px;
+    text-align: center;
+    backdrop-filter: blur(8px);
+  }
+  #cold-palace-label {
+    font-size: 0.65rem;
+    color: #a08060;
+    letter-spacing: 0.1em;
+  }
+  #cold-palace-value {
+    font-size: 1.6rem;
+    color: var(--gold);
+    font-weight: bold;
+  }
+  #cold-palace-desc {
+    font-size: 0.6rem;
+    color: #8a6a4a;
+    margin-top: 2px;
+  }
+
+  /* ── 如懿语录滚动条 ── */
+  #quote-bar {
+    position: absolute;
+    bottom: calc(155px + var(--safe-bottom));
+    left: 16px; right: 16px;
+    z-index: 20;
+    text-align: center;
+    pointer-events: none;
+  }
+  #quote-text {
+    display: inline-block;
+    font-size: clamp(0.75rem, 2.5vw, 0.9rem);
+    color: var(--gild);
+    background: rgba(26,10,10,0.8);
+    border: 1px solid rgba(212,165,116,0.4);
+    border-radius: 20px;
+    padding: 10px 18px;
+    max-width: 100%;
+    letter-spacing: 0.08em;
+    opacity: 0.9;
+    transition: opacity 0.8s;
+    text-shadow: 0 0 10px rgba(212,165,116,0.4);
+  }
+
+  /* ── 底部控制栏 ── */
+  #bottom-bar {
+    position: absolute;
+    bottom: 0; left: 0; right: 0;
+    z-index: 20;
+    padding: 16px 10px calc(18px + var(--safe-bottom));
+    background: linear-gradient(0deg, rgba(26,10,10,0.95) 0%, rgba(26,10,10,0.7) 60%, transparent 100%);
+  }
+  #style-row {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+    padding: 0 4px;
+  }
+  .style-btn {
+    padding: 10px 16px;
+    border-radius: 22px;
+    border: 1px solid rgba(212,165,116,0.5);
+    background: rgba(26,10,10,0.7);
+    color: #c0a080;
+    font-size: clamp(0.7rem, 2.3vw, 0.8rem);
+    letter-spacing: 0.06em;
+    cursor: pointer;
+    transition: all 0.3s;
+    white-space: nowrap;
+    font-family: inherit;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+  .style-btn:active {
+    background: rgba(212,165,116,0.35);
+    transform: scale(0.95);
+  }
+  .style-btn.active {
+    background: rgba(212,165,116,0.25);
+    border-color: var(--gold);
+    color: var(--gold);
+    box-shadow: 0 0 15px rgba(201,151,74,0.3);
+  }
+  #action-row {
+    display: flex;
+    gap: 16px;
+    justify-content: center;
+    align-items: center;
+  }
+  .action-btn {
+    width: 52px; height: 52px;
+    border-radius: 50%;
+    border: 2px solid var(--gild);
+    background: rgba(26,10,10,0.8);
+    color: var(--gild);
+    font-size: 1.3rem;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.3s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .action-btn:active {
+    background: rgba(212,165,116,0.3);
+    transform: scale(0.92);
+  }
+  .action-btn.primary {
+    width: 64px; height: 64px;
+    background: var(--wall-red);
+    border-color: var(--gold);
+    font-size: 1.6rem;
+  }
+
+  /* ── 手部未检测到提示 ── */
+  #no-hand-hint {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 15;
+    pointer-events: none;
+    text-align: center;
+    transition: opacity 0.5s;
+  }
+  #no-hand-hint span {
+    display: block;
+    font-size: clamp(0.8rem, 2.5vw, 1rem);
+    color: rgba(212,165,116,0.6);
+    letter-spacing: 0.1em;
+  }
+  #no-hand-icon {
+    font-size: 3.5rem;
+    margin-bottom: 10px;
+    opacity: 0.5;
+  }
+
+  /* ── Toast ── */
+  #toast {
+    position: absolute;
+    top: 45%; left: 50%;
+    transform: translate(-50%, -50%) scale(0);
+    z-index: 100;
+    background: rgba(107,29,29,0.95);
+    color: var(--gild);
+    padding: 14px 28px;
+    border-radius: 28px;
+    font-size: clamp(0.85rem, 3vw, 1rem);
+    letter-spacing: 0.1em;
+    border: 1px solid var(--gold);
+    transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    pointer-events: none;
+    text-align: center;
+  }
+  #toast.show {
+    transform: translate(-50%, -50%) scale(1);
+  }
+</style>
+</head>
+<body>
+
+<div id="main-container">
+  <!-- 摄像头 -->
+  <video id="video" autoplay playsinline></video>
+
+  <!-- AR 画布 -->
+  <canvas id="ar-canvas"></canvas>
+
+  <!-- 无手提示 -->
+  <div id="no-hand-hint">
+    <div id="no-hand-icon">🤚</div>
+    <span>伸手即戴护甲</span>
+    <span style="font-size:0.65rem;opacity:0.4;">体面，是一种习惯</span>
+  </div>
+
+  <!-- 顶部 -->
+  <div id="top-bar">
+    <div>
+      <div id="app-title">护甲·体面</div>
+      <div id="app-subtitle">就算在冷宫 也要体面</div>
+    </div>
+  </div>
+
+  <!-- 冷宫指数 -->
+  <div id="cold-palace-badge">
+    <div id="cold-palace-label">🏚️ 冷宫指数</div>
+    <div id="cold-palace-value">--</div>
+    <div id="cold-palace-desc">等待体面...</div>
+  </div>
+
+  <!-- 语录 -->
+  <div id="quote-bar">
+    <span id="quote-text">「就算在冷宫，也要体面」</span>
+  </div>
+
+  <!-- 底部 -->
+  <div id="bottom-bar">
+    <div id="style-row">
+      <button class="style-btn" data-style="gold">👑 金镶玉</button>
+      <button class="style-btn" data-style="kingfisher">🦚 点翠</button>
+      <button class="style-btn" data-style="puregold">✨ 纯金</button>
+      <button class="style-btn active" data-style="silver">🥈 银鎏金</button>
+      <button class="style-btn" data-style="enamel">🌸 珐琅彩</button>
+      <button class="style-btn" data-style="dark">🖤 暗黑体面</button>
+    </div>
+    <div id="action-row">
+      <button class="action-btn" id="btn-flip" title="翻转镜头">🔄</button>
+      <button class="action-btn primary" id="btn-capture" title="体面快照">📸</button>
+      <button class="action-btn" id="btn-quote" title="换一句">💬</button>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast"></div>
+</div>
+
+<!-- MediaPipe Hands -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.js" crossorigin="anonymous"></script>
+
+<script>
+// ═══════════════════════════════════════
+//  护甲·体面 AR App
+//  就算在冷宫，也要体面
+// ═══════════════════════════════════════
+
+// ── DOM 引用 ──
+const video = document.getElementById('video');
+const canvas = document.getElementById('ar-canvas');
+const ctx = canvas.getContext('2d');
+const noHandHint = document.getElementById('no-hand-hint');
+const coldValue = document.getElementById('cold-palace-value');
+const coldDesc = document.getElementById('cold-palace-desc');
+const quoteText = document.getElementById('quote-text');
+const toast = document.getElementById('toast');
+const styleBtns = document.querySelectorAll('.style-btn');
+
+// ── 状态 ──
+let currentStyle = 'silver';
+let handDetected = false;
+let handLandmarksList = []; // 支持双手
+let frameBrightness = 128;
+let coldPalaceScore = 0;
+let quoteIndex = 0;
+let facingMode = 'user'; // 前置摄像头
+let particles = [];
+let lastCaptureTime = 0;
+
+// ── 如懿语录库 ──
+const quotes = [
+  '「就算在冷宫，也要体体面面的」',
+  '「两两相望，惟余失望」',
+  '「长长寿寿的啊」',
+  '「大贵之子」',
+  '「墙头马上」',
+  '「刚恎自用薄情寡义自私虚伪是你疑心深重也是你」',
+  '「哈哈哈你的手可真大啊」',
+  '「出虚恭」',
+  '「不必试了，即刻绞杀」',
+  '「臣妾百口莫辩」',
+];
+
+// ── 护甲样式定义 ──
+const nailStyles = {
+  gold: {
+    name: '金镶玉',
+    gradient: ['#E8C97A', '#C9974A', '#A67B2E'],
+    tipColor: '#FFF8DC',
+    accentColor: '#7BA686',
+    glowColor: 'rgba(232,201,122,0.6)',
+    borderColor: '#8B6914',
+  },
+  kingfisher: {
+    name: '点翠',
+    gradient: ['#4A90D9', '#2C5F8A', '#1A3A5C'],
+    tipColor: '#87CEEB',
+    accentColor: '#C9974A',
+    glowColor: 'rgba(74,144,217,0.5)',
+    borderColor: '#1A3A5C',
+  },
+  puregold: {
+    name: '纯金',
+    gradient: ['#FFD700', '#DAA520', '#B8860B'],
+    tipColor: '#FFFACD',
+    accentColor: '#FF6347',
+    glowColor: 'rgba(255,215,0,0.7)',
+    borderColor: '#8B7500',
+  },
+  silver: {
+    name: '银鎏金',
+    gradient: ['#E8E8E8', '#C0C0C0', '#A0A0A0'],
+    tipColor: '#FFFFFF',
+    accentColor: '#DAA520',
+    glowColor: 'rgba(192,192,192,0.5)',
+    borderColor: '#808080',
+  },
+  enamel: {
+    name: '珐琅彩',
+    gradient: ['#FF6B8A', '#E84A7A', '#C0396B'],
+    tipColor: '#FFD1DC',
+    accentColor: '#4A90D9',
+    glowColor: 'rgba(255,107,138,0.5)',
+    borderColor: '#8B1A3D',
+  },
+  dark: {
+    name: '暗黑体面',
+    gradient: ['#4A4A4A', '#2C2C2C', '#1A1A1A'],
+    tipColor: '#8B0000',
+    accentColor: '#8B0000',
+    glowColor: 'rgba(139,0,0,0.6)',
+    borderColor: '#000000',
+  },
+};
+
+// ── 初始化 Canvas 尺寸 ──
+function resizeCanvas() {
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+// ── Toast ──
+let toastTimer;
+function showToast(msg) {
+  toast.textContent = msg;
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 1800);
+}
+
+// ── 语录轮换 ──
+function rotateQuote() {
+  quoteIndex = (quoteIndex + 1) % quotes.length;
+  quoteText.style.opacity = '0';
+  setTimeout(() => {
+    quoteText.textContent = quotes[quoteIndex];
+    quoteText.style.opacity = '0.9';
+  }, 400);
+}
+setInterval(rotateQuote, 6000);
+document.getElementById('btn-quote').addEventListener('click', rotateQuote);
+
+// ── 护甲样式切换 ──
+styleBtns.forEach(btn => {
+  btn.addEventListener('click', () => {
+    styleBtns.forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentStyle = btn.dataset.style;
+    const name = nailStyles[currentStyle].name;
+    showToast(`🔄 ${name}护甲已佩戴`);
+    // 粒子爆发
+    spawnStyleParticles();
+  });
+});
+
+// ── 粒子系统 ──
+function spawnStyleParticles() {
+  for (let i = 0; i < 20; i++) {
+    particles.push({
+      x: window.innerWidth / 2 + (Math.random() - 0.5) * 200,
+      y: window.innerHeight / 2 + (Math.random() - 0.5) * 200,
+      vx: (Math.random() - 0.5) * 4,
+      vy: (Math.random() - 0.5) * 4 - 2,
+      life: 1,
+      decay: 0.015 + Math.random() * 0.03,
+      size: 2 + Math.random() * 4,
+      color: nailStyles[currentStyle].glowColor,
+    });
+  }
+}
+
+function updateParticles() {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life -= p.decay;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+}
+
+function drawParticles() {
+  for (const p of particles) {
+    ctx.save();
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+// ── 绘制护甲 ──
+function drawNailGuard(tipX, tipY, dipX, dipY, fingerIndex) {
+  const style = nailStyles[currentStyle];
+  const dx = tipX - dipX;
+  const dy = tipY - dipY;
+  const len = Math.sqrt(dx * dx + dy * dy);
+  if (len < 5) return; // 太短不画
+
+  const ux = dx / len; // 手指方向单位向量
+  const uy = dy / len;
+  const nx = -uy; // 法线方向
+  const ny = ux;
+
+  // 护甲参数
+  const guardLength = len * 2.2;  // 护甲长度（比手指关节更长）
+  const baseWidth = 28;           // 底部宽，包裹手指
+  const midWidth = 18;            // 中部收窄
+  const tipWidth = 4;             // 尖端极细
+
+  // 护甲起点（略在DIP关节之前，制造套在手指上的重叠感）
+  const baseX = dipX - ux * 6;
+  const baseY = dipY - uy * 6;
+
+  // 护甲终点（延伸出指尖）
+  const guardTipX = tipX + ux * guardLength * 0.65;
+  const guardTipY = tipY + uy * guardLength * 0.65;
+
+  // 中间控制点
+  const midX = baseX + ux * guardLength * 0.45;
+  const midY = baseY + uy * guardLength * 0.45;
+
+  ctx.save();
+
+  // ── 步骤1：底部开口阴影（手指插入护甲的深度感）──
+  ctx.shadowColor = 'transparent';
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.beginPath();
+  ctx.ellipse(baseX, baseY, baseWidth * 0.46, 7, Math.atan2(uy, ux), 0, Math.PI * 2);
+  ctx.fill();
+
+  // ── 步骤2：护甲主体发光 ──
+  ctx.shadowColor = style.glowColor;
+  ctx.shadowBlur = 14;
+
+  // ── 步骤3：护甲主体渐变 ──
+  const grad = ctx.createLinearGradient(baseX, baseY, guardTipX, guardTipY);
+  grad.addColorStop(0, style.gradient[0]);
+  grad.addColorStop(0.35, style.gradient[1]);
+  grad.addColorStop(1, style.gradient[2]);
+
+  ctx.fillStyle = grad;
+  ctx.strokeStyle = style.borderColor;
+  ctx.lineWidth = 1.2;
+
+  // ── 步骤4：护甲主体形状（优雅的锥形曲线）──
+  ctx.beginPath();
+  // 底部左侧起点
+  ctx.moveTo(baseX + nx * baseWidth * 0.5, baseY + ny * baseWidth * 0.5);
+  // 左侧贝塞尔曲线：底部宽 → 中部收 → 尖端窄
+  ctx.bezierCurveTo(
+    baseX + nx * baseWidth * 0.52 + ux * guardLength * 0.18,
+    baseY + ny * baseWidth * 0.52 + uy * guardLength * 0.18,
+    midX + nx * midWidth * 0.55,
+    midY + ny * midWidth * 0.55,
+    guardTipX + nx * tipWidth * 0.5,
+    guardTipY + ny * tipWidth * 0.5
+  );
+  // 尖端
+  ctx.lineTo(guardTipX, guardTipY);
+  // 右侧贝塞尔曲线：尖端窄 → 中部收 → 底部宽
+  ctx.bezierCurveTo(
+    midX - nx * midWidth * 0.55,
+    midY - ny * midWidth * 0.55,
+    baseX - nx * baseWidth * 0.52 + ux * guardLength * 0.18,
+    baseY - ny * baseWidth * 0.52 + uy * guardLength * 0.18,
+    baseX - nx * baseWidth * 0.5,
+    baseY - ny * baseWidth * 0.5
+  );
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // ── 步骤5：底部箍环（金/银圈，套在手指上）──
+  ctx.fillStyle = style.accentColor;
+  ctx.shadowColor = style.accentColor;
+  ctx.shadowBlur = 6;
+  ctx.globalAlpha = 0.85;
+  ctx.strokeStyle = style.borderColor;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.ellipse(
+    baseX + ux * 2, baseY + uy * 2,
+    baseWidth * 0.52, 8,
+    Math.atan2(uy, ux) + 0.25, 0, Math.PI * 2
+  );
+  ctx.fill();
+  ctx.stroke();
+
+  // ── 步骤6：装饰环1（靠近底部）──
+  ctx.globalAlpha = 0.55;
+  ctx.fillStyle = 'transparent';
+  ctx.strokeStyle = style.accentColor;
+  ctx.lineWidth = 0.8;
+  ctx.shadowColor = style.accentColor;
+  ctx.shadowBlur = 3;
+  const r1X = baseX + ux * guardLength * 0.22;
+  const r1Y = baseY + uy * guardLength * 0.22;
+  ctx.beginPath();
+  ctx.arc(r1X, r1Y, Math.max(baseWidth * 0.38, 5), 0, Math.PI * 2);
+  ctx.stroke();
+
+  // ── 步骤7：装饰环2（中部）──
+  const r2X = baseX + ux * guardLength * 0.48;
+  const r2Y = baseY + uy * guardLength * 0.48;
+  ctx.beginPath();
+  ctx.arc(r2X, r2Y, Math.max(midWidth * 0.45, 3), 0, Math.PI * 2);
+  ctx.stroke();
+
+  // ── 步骤8：纵向装饰脊线 ──
+  ctx.globalAlpha = 0.25;
+  ctx.strokeStyle = style.tipColor;
+  ctx.lineWidth = 0.5;
+  ctx.shadowBlur = 0;
+  ctx.beginPath();
+  ctx.moveTo(baseX, baseY);
+  ctx.quadraticCurveTo(midX + nx * 2, midY + ny * 2, guardTipX, guardTipY);
+  ctx.stroke();
+
+  // ── 步骤9：尖端宝石 ──
+  ctx.globalAlpha = 0.9;
+  ctx.fillStyle = style.tipColor;
+  ctx.shadowColor = style.tipColor;
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.arc(guardTipX, guardTipY, 5.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // ── 步骤10：小指额外小坠饰 ──
+  if (fingerIndex === 1) { // 小指（新数组中 index=1）
+    ctx.fillStyle = style.accentColor;
+    ctx.shadowColor = style.accentColor;
+    ctx.shadowBlur = 5;
+    ctx.beginPath();
+    ctx.arc(guardTipX + nx * 5, guardTipY + ny * 5, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+// ── MediaPipe Hands 回调 ──
+function onHandsResults(results) {
+  if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+    handDetected = true;
+    handLandmarksList = results.multiHandLandmarks; // 存储所有手
+    noHandHint.style.opacity = '0';
+  } else {
+    handDetected = false;
+    handLandmarksList = [];
+    noHandHint.style.opacity = '1';
+  }
+}
+
+// ── 渲染循环 ──
+function render() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // ── 粒子 ──
+  updateParticles();
+  drawParticles();
+
+  if (!handDetected || handLandmarksList.length === 0) {
+    // 没有检测到手，只画粒子
+    coldValue.textContent = '--';
+    coldDesc.textContent = '伸手即体面';
+    requestAnimationFrame(render);
+    return;
+  }
+
+  // 计算亮度
+  calculateColdPalaceScore();
+
+  const w = canvas.width;
+  const h = canvas.height;
+
+  // 清宫传统：护甲只戴无名指和小指
+  const fingers = [
+    { tip: 16, dip: 15, name: '无名指' },
+    { tip: 20, dip: 19, name: '小指' },
+  ];
+
+  // ── 遍历每只手，绘制护甲 ──
+  handLandmarksList.forEach((lm) => {
+    // 绘制每根手指的护甲
+    fingers.forEach((finger, idx) => {
+      const tip = lm[finger.tip];
+      const dip = lm[finger.dip];
+
+      // 镜像翻转坐标（因为视频是镜像的）
+      const tipX = (1 - tip.x) * w;
+      const tipY = tip.y * h;
+      const dipX = (1 - dip.x) * w;
+      const dipY = dip.y * h;
+
+      drawNailGuard(tipX, tipY, dipX, dipY, idx);
+    });
+
+    // ── 手腕闪光 ──
+    const wrist = lm[0];
+    const wristX = (1 - wrist.x) * w;
+    const wristY = wrist.y * h;
+    ctx.save();
+    ctx.globalAlpha = 0.4 + Math.sin(Date.now() / 800) * 0.3;
+    ctx.fillStyle = nailStyles[currentStyle].glowColor;
+    ctx.shadowColor = nailStyles[currentStyle].glowColor;
+    ctx.shadowBlur = 20;
+    ctx.beginPath();
+    ctx.arc(wristX, wristY, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // 更新冷宫指数显示
+  coldValue.textContent = coldPalaceScore;
+  if (coldPalaceScore >= 80) coldDesc.textContent = '冷宫至尊·体面不倒';
+  else if (coldPalaceScore >= 60) coldDesc.textContent = '微凉，护甲尚温';
+  else if (coldPalaceScore >= 40) coldDesc.textContent = '尚可，不失体面';
+  else if (coldPalaceScore >= 20) coldDesc.textContent = '暖阁，护甲闪耀';
+  else coldDesc.textContent = '坤宁宫级体面';
+
+  requestAnimationFrame(render);
+}
+
+// ── 冷宫指数计算 ──
+function calculateColdPalaceScore() {
+  // 基于多个幽默指标
+  let score = 0;
+
+  // 1. 环境亮度（越暗越冷宫）- 从视频帧采样
+  score += Math.max(0, 50 - frameBrightness / 5.1); // 暗 → 高分
+
+  // 2. 手是否稳定（微小抖动=冷宫瑟瑟发抖）
+  if (handLandmarksList.length > 0) {
+    const wrist = handLandmarksList[0][0];
+    const jitter = Math.abs(wrist.x - 0.5) * 100;
+    score += Math.min(20, jitter);
+  }
+
+  // 3. 时间因素（深夜=冷宫）
+  const hour = new Date().getHours();
+  if (hour >= 23 || hour < 5) score += 20;
+  else if (hour >= 21 || hour < 7) score += 10;
+
+  // 4. 随机微小波动
+  score += (Math.sin(Date.now() / 3000) * 5);
+
+  coldPalaceScore = Math.min(100, Math.max(0, Math.round(score)));
+}
+
+// ── 亮度采样 ──
+function sampleBrightness() {
+  // 从canvas像素采样（用视频帧）
+  const offCanvas = document.createElement('canvas');
+  offCanvas.width = 32;
+  offCanvas.height = 32;
+  const offCtx = offCanvas.getContext('2d');
+  offCtx.drawImage(video, 0, 0, 32, 32);
+  const imgData = offCtx.getImageData(0, 0, 32, 32);
+  let sum = 0;
+  for (let i = 0; i < imgData.data.length; i += 4) {
+    sum += (imgData.data[i] + imgData.data[i + 1] + imgData.data[i + 2]) / 3;
+  }
+  frameBrightness = sum / (imgData.data.length / 4);
+}
+setInterval(sampleBrightness, 500);
+
+// ── 拍照功能 ──
+function capturePhoto() {
+  const now = Date.now();
+  if (now - lastCaptureTime < 1500) {
+    showToast('⏳ 体面需要稍等片刻');
+    return;
+  }
+  lastCaptureTime = now;
+
+  // 创建合成画布
+  const snapCanvas = document.createElement('canvas');
+  snapCanvas.width = video.videoWidth || canvas.width;
+  snapCanvas.height = video.videoHeight || canvas.height;
+  const snapCtx = snapCanvas.getContext('2d');
+
+  // 画视频帧（镜像）
+  snapCtx.save();
+  snapCtx.translate(snapCanvas.width, 0);
+  snapCtx.scale(-1, 1);
+  snapCtx.drawImage(video, 0, 0, snapCanvas.width, snapCanvas.height);
+  snapCtx.restore();
+
+  // 叠加AR护甲（缩放）
+  const scaleX = snapCanvas.width / canvas.width;
+  const scaleY = snapCanvas.height / canvas.height;
+  snapCtx.drawImage(canvas, 0, 0, snapCanvas.width, snapCanvas.height);
+
+  // 加水印
+  snapCtx.fillStyle = 'rgba(212,165,116,0.8)';
+  snapCtx.font = `${Math.max(16, snapCanvas.width / 25)}px "STSong", "Songti SC", serif`;
+  snapCtx.textAlign = 'center';
+  snapCtx.fillText('「就算在冷宫，也要体面」', snapCanvas.width / 2, snapCanvas.height - 30);
+  snapCtx.fillText('护甲·体面 AR', snapCanvas.width / 2, snapCanvas.height - 60);
+
+  // 下载
+  const link = document.createElement('a');
+  link.download = `护甲体面_${new Date().toISOString().slice(0,10)}.png`;
+  link.href = snapCanvas.toDataURL('image/png');
+  link.click();
+
+  showToast('📸 体面已保存！');
+  spawnStyleParticles();
+}
+document.getElementById('btn-capture').addEventListener('click', capturePhoto);
+
+// ── 翻转镜头 ──
+document.getElementById('btn-flip').addEventListener('click', () => {
+  facingMode = facingMode === 'user' ? 'environment' : 'user';
+  stopCamera();
+  startCamera();
+  showToast(facingMode === 'user' ? '📱 前置镜头·自我体面' : '🌍 后置镜头·世界体面');
+});
+
+// ── 摄像头管理 ──
+let cameraStream = null;
+
+function stopCamera() {
+  if (cameraStream) {
+    cameraStream.getTracks().forEach(t => t.stop());
+    cameraStream = null;
+  }
+}
+
+async function startCamera() {
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: facingMode,
+        width: { ideal: 640 },
+        height: { ideal: 480 },
+      },
+      audio: false,
+    });
+    video.srcObject = cameraStream;
+    await video.play();
+    showToast('👑 护甲已就绪·体面开始');
+  } catch (err) {
+    console.error('摄像头不可用:', err);
+    showToast('⚠️ 摄像头不可用，但体面在心');
+  }
+}
+
+// ── MediaPipe Hands 初始化 ──
+let handsInstance = null;
+
+async function initMediaPipe() {
+  try {
+    handsInstance = new Hands({
+      locateFile: (file) =>
+        `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${file}`,
+    });
+
+    handsInstance.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.5,
+    });
+
+    handsInstance.onResults(onHandsResults);
+
+    // 创建摄像头循环
+    const cameraUtils = await import(
+      'https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3/camera_utils.js'
+    );
+    // 使用 requestAnimationFrame 驱动
+    async function detectLoop() {
+      if (video.readyState >= 2 && handsInstance) {
+        await handsInstance.send({ image: video });
+      }
+      requestAnimationFrame(detectLoop);
+    }
+    detectLoop();
+
+    console.log('✅ MediaPipe Hands 初始化成功');
+  } catch (err) {
+    console.warn('⚠️ MediaPipe 加载失败，使用模拟模式:', err.message);
+    // Fallback：用手部检测模拟
+    startFallbackMode();
+  }
+}
+
+// ── Fallback：模拟手部（用鼠标/触摸模拟手指位置） ──
+function startFallbackMode() {
+  showToast('🎭 演示模式·体面不减');
+  let mouseX = canvas.width / 2;
+  let mouseY = canvas.height / 2;
+
+  canvas.style.pointerEvents = 'auto';
+  canvas.addEventListener('mousemove', (e) => {
+    mouseX = e.clientX;
+    mouseY = e.clientY;
+  });
+  canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    mouseX = e.touches[0].clientX;
+    mouseY = e.touches[0].clientY;
+    handDetected = true;
+  });
+  canvas.addEventListener('touchstart', () => { handDetected = true; });
+  canvas.addEventListener('touchend', () => { handDetected = false; });
+  canvas.addEventListener('mouseenter', () => { handDetected = true; });
+  canvas.addEventListener('mouseleave', () => { handDetected = false; });
+
+  // 用鼠标位置模拟手指
+  setInterval(() => {
+    if (handDetected) {
+      const fakeLandmarks = [];
+      for (let i = 0; i < 21; i++) {
+        const offsetX = (i % 5) * 15;
+        const offsetY = i * 12;
+        fakeLandmarks.push({
+          x: (mouseX - offsetX) / canvas.width,
+          y: (mouseY - offsetY) / canvas.height,
+        });
+      }
+      handLandmarksList = [fakeLandmarks];
+      noHandHint.style.opacity = '0';
+    } else {
+      handLandmarksList = [];
+      noHandHint.style.opacity = '1';
+    }
+  }, 33);
+}
+
+// ── 启动 ──
+async function boot() {
+  resizeCanvas();
+  await startCamera();
+  await initMediaPipe();
+  requestAnimationFrame(render);
+}
+
+// 页面加载
+window.addEventListener('DOMContentLoaded', boot);
+
+// 处理页面隐藏/显示
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopCamera();
+  } else {
+    startCamera();
+  }
+});
+
+console.log('👑 护甲·体面 AR — 就算在冷宫，也要体面');
+console.log('   Ruyi\'s Royal Nail Guards — Dignity Everywhere');
+</script>
+</body>
+</html>
