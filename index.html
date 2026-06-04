@@ -111,25 +111,26 @@
   /* ── 如懿语录滚动条 ── */
   #quote-bar {
     position: absolute;
-    bottom: calc(155px + var(--safe-bottom));
+    bottom: 160px; /* JS 动态更新，避免遮挡底部按钮 */
     left: 16px; right: 16px;
-    z-index: 20;
+    z-index: 25; /* 高于底部栏(z-index:20) */
     text-align: center;
     pointer-events: none;
   }
   #quote-text {
     display: inline-block;
-    font-size: clamp(0.75rem, 2.5vw, 0.9rem);
+    font-size: clamp(0.65rem, 2.2vw, 0.9rem);
     color: var(--gild);
     background: rgba(26,10,10,0.8);
     border: 1px solid rgba(212,165,116,0.4);
     border-radius: 20px;
-    padding: 10px 18px;
-    max-width: 100%;
-    letter-spacing: 0.08em;
+    padding: 8px 14px;
+    max-width: 90%;
+    letter-spacing: 0.06em;
     opacity: 0.9;
     transition: opacity 0.8s;
     text-shadow: 0 0 10px rgba(212,165,116,0.4);
+    line-height: 1.4;
   }
 
   /* ── 底部控制栏 ── */
@@ -247,6 +248,47 @@
   #toast.show {
     transform: translate(-50%, -50%) scale(1);
   }
+
+  /* ── 手机端适配 ── */
+  @media (max-width: 480px) {
+    #bottom-bar {
+      padding: 10px 6px calc(12px + var(--safe-bottom));
+      background: linear-gradient(0deg, rgba(26,10,10,0.95) 0%, rgba(26,10,10,0.7) 35%, transparent 75%);
+    }
+    #style-row {
+      gap: 5px;
+      margin-bottom: 8px;
+      padding: 0 2px;
+    }
+    .style-btn {
+      padding: 7px 10px;
+      font-size: 0.65rem;
+      min-height: 36px;
+      border-radius: 18px;
+    }
+    #action-row {
+      gap: 12px;
+    }
+    .action-btn {
+      width: 42px; height: 42px;
+      font-size: 1.1rem;
+    }
+    .action-btn.primary {
+      width: 52px; height: 52px;
+      font-size: 1.3rem;
+    }
+    #cold-palace-badge {
+      top: calc(75px + var(--safe-top));
+      right: 8px;
+      padding: 6px 10px;
+    }
+    #cold-palace-value {
+      font-size: 1.3rem;
+    }
+    #quote-bar {
+      left: 8px; right: 8px;
+    }
+  }
 </style>
 </head>
 <body>
@@ -337,6 +379,10 @@ let quoteIndex = 0;
 let facingMode = 'user'; // 前置摄像头
 let particles = [];
 let lastCaptureTime = 0;
+// 护甲平滑：消除手部检测的抖动
+const smoothedHandScales = {};       // 每只手的 EMA 平滑尺度，key: handId
+const smoothedTips = {};             // 每根手指的平滑位置，key: handId_手指名
+const SMOOTH_ALPHA = 0.35;          // 平滑系数（越小越平滑）
 
 // ── 如懿语录库 ──
 const quotes = [
@@ -412,6 +458,35 @@ function resizeCanvas() {
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
 
+// ── 动态调整语录位置，避免被底部按钮遮挡 ──
+function updateQuotePosition() {
+  const bottomBar = document.getElementById('bottom-bar');
+  const quoteBar = document.getElementById('quote-bar');
+  if (bottomBar && quoteBar) {
+    const barHeight = bottomBar.offsetHeight;
+    // 底部栏高度 + 安全间距，确保台词始终在按钮上方
+    quoteBar.style.bottom = (barHeight + 24) + 'px';
+  }
+}
+window.addEventListener('resize', updateQuotePosition);
+window.addEventListener('orientationchange', () => {
+  // 屏幕旋转后延迟更新，等布局稳定
+  setTimeout(updateQuotePosition, 100);
+  setTimeout(updateQuotePosition, 400);
+});
+// ResizeObserver 监听底部栏高度变化
+const bottomBarEl = document.getElementById('bottom-bar');
+if (bottomBarEl) {
+  new ResizeObserver(() => updateQuotePosition()).observe(bottomBarEl);
+}
+// 前 5 秒内持续轮询修正（中文网页字体加载慢，底部栏高度会变化）
+let quotePollCount = 0;
+const quotePollTimer = setInterval(() => {
+  updateQuotePosition();
+  quotePollCount++;
+  if (quotePollCount >= 25) clearInterval(quotePollTimer); // 5 秒
+}, 200);
+
 // ── Toast ──
 let toastTimer;
 function showToast(msg) {
@@ -486,50 +561,80 @@ function drawParticles() {
   }
 }
 
-// ── 绘制护甲 ──
-function drawNailGuard(tipX, tipY, dipX, dipY, fingerIndex) {
+// ── 根据手腕→中指指尖距离计算手部尺度（稳定参考）──
+function getHandScale(landmarks, w, h) {
+  const wrist = landmarks[0];
+  const midTip = landmarks[12]; // 中指指尖
+  const dx = (midTip.x - wrist.x) * w;
+  const dy = (midTip.y - wrist.y) * h;
+  return Math.sqrt(dx * dx + dy * dy) / 220; // 归一化，典型手≈1.0
+}
+
+// ── EMA 平滑（消除帧间抖动）──
+function smoothValue(key, current) {
+  const prev = smoothedTips[key];
+  if (prev === undefined) {
+    smoothedTips[key] = { ...current };
+    return current;
+  }
+  const smoothed = {};
+  for (const prop of Object.keys(current)) {
+    smoothed[prop] = prev[prop] + SMOOTH_ALPHA * (current[prop] - prev[prop]);
+  }
+  smoothedTips[key] = smoothed;
+  return smoothed;
+}
+
+// ── 绘制护甲（重写版）──
+// pipX/pipY: PIP关节, dipX/dipY: DIP关节, tipX/tipY: 指尖
+// handScale: 手部整体尺度
+function drawNailGuard(pipX, pipY, dipX, dipY, tipX, tipY, fingerIndex, handScale) {
   const style = nailStyles[currentStyle];
-  const dx = tipX - dipX;
-  const dy = tipY - dipY;
+
+  // 使用 PIP→TIP 作为手指方向（比 DIP→TIP 长 2 倍，角度更稳定）
+  const dx = tipX - pipX;
+  const dy = tipY - pipY;
   const len = Math.sqrt(dx * dx + dy * dy);
-  if (len < 5) return; // 太短不画
+  if (len < 8) return;
 
   const ux = dx / len; // 手指方向单位向量
   const uy = dy / len;
-  const nx = -uy; // 法线方向
+  const nx = -uy;      // 法线方向
   const ny = ux;
 
-  // 护甲参数
-  const guardLength = len * 2.2;  // 护甲长度（比手指关节更长）
-  const baseWidth = 28;           // 底部宽，包裹手指
-  const midWidth = 18;            // 中部收窄
-  const tipWidth = 4;             // 尖端极细
+  // 所有尺寸都基于 handScale，随手的大小等比缩放
+  const s = handScale;
+  const guardLength = s * 100;   // 护甲总长（修长）
+  const baseWidth = s * 22;      // 底部宽
+  const midWidth = s * 10;       // 中部收窄
+  const tipWidth = s * 1.8;      // 尖端极细
+  const baseOffset = s * 18;     // 护甲起点在 DIP 之后多远
 
-  // 护甲起点（略在DIP关节之前，制造套在手指上的重叠感）
-  const baseX = dipX - ux * 6;
-  const baseY = dipY - uy * 6;
+  // 护甲起点（包裹到手指中节位置）
+  const baseX = dipX - ux * baseOffset;
+  const baseY = dipY - uy * baseOffset;
 
-  // 护甲终点（延伸出指尖）
-  const guardTipX = tipX + ux * guardLength * 0.65;
-  const guardTipY = tipY + uy * guardLength * 0.65;
+  // 护甲终点（远远伸出指尖 — 清宫护甲的特征）
+  const guardTipX = tipX + ux * guardLength * 0.55;
+  const guardTipY = tipY + uy * guardLength * 0.55;
 
   // 中间控制点
-  const midX = baseX + ux * guardLength * 0.45;
-  const midY = baseY + uy * guardLength * 0.45;
+  const midX = dipX + ux * guardLength * 0.28;
+  const midY = dipY + uy * guardLength * 0.28;
 
   ctx.save();
 
-  // ── 步骤1：底部开口阴影（手指插入护甲的深度感）──
+  // ── 步骤1：底部开口阴影 ──
   ctx.shadowColor = 'transparent';
   ctx.shadowBlur = 0;
   ctx.fillStyle = 'rgba(0,0,0,0.45)';
   ctx.beginPath();
-  ctx.ellipse(baseX, baseY, baseWidth * 0.46, 7, Math.atan2(uy, ux), 0, Math.PI * 2);
+  ctx.ellipse(baseX, baseY, baseWidth * 0.44, s * 6, Math.atan2(uy, ux), 0, Math.PI * 2);
   ctx.fill();
 
   // ── 步骤2：护甲主体发光 ──
   ctx.shadowColor = style.glowColor;
-  ctx.shadowBlur = 14;
+  ctx.shadowBlur = s * 12;
 
   // ── 步骤3：护甲主体渐变 ──
   const grad = ctx.createLinearGradient(baseX, baseY, guardTipX, guardTipY);
@@ -539,29 +644,25 @@ function drawNailGuard(tipX, tipY, dipX, dipY, fingerIndex) {
 
   ctx.fillStyle = grad;
   ctx.strokeStyle = style.borderColor;
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = Math.max(0.8, s * 1.0);
 
-  // ── 步骤4：护甲主体形状（优雅的锥形曲线）──
+  // ── 步骤4：护甲主体形状 ──
   ctx.beginPath();
-  // 底部左侧起点
   ctx.moveTo(baseX + nx * baseWidth * 0.5, baseY + ny * baseWidth * 0.5);
-  // 左侧贝塞尔曲线：底部宽 → 中部收 → 尖端窄
   ctx.bezierCurveTo(
-    baseX + nx * baseWidth * 0.52 + ux * guardLength * 0.18,
-    baseY + ny * baseWidth * 0.52 + uy * guardLength * 0.18,
+    baseX + nx * baseWidth * 0.52 + ux * guardLength * 0.15,
+    baseY + ny * baseWidth * 0.52 + uy * guardLength * 0.15,
     midX + nx * midWidth * 0.55,
     midY + ny * midWidth * 0.55,
     guardTipX + nx * tipWidth * 0.5,
     guardTipY + ny * tipWidth * 0.5
   );
-  // 尖端
   ctx.lineTo(guardTipX, guardTipY);
-  // 右侧贝塞尔曲线：尖端窄 → 中部收 → 底部宽
   ctx.bezierCurveTo(
     midX - nx * midWidth * 0.55,
     midY - ny * midWidth * 0.55,
-    baseX - nx * baseWidth * 0.52 + ux * guardLength * 0.18,
-    baseY - ny * baseWidth * 0.52 + uy * guardLength * 0.18,
+    baseX - nx * baseWidth * 0.52 + ux * guardLength * 0.15,
+    baseY - ny * baseWidth * 0.52 + uy * guardLength * 0.15,
     baseX - nx * baseWidth * 0.5,
     baseY - ny * baseWidth * 0.5
   );
@@ -569,68 +670,68 @@ function drawNailGuard(tipX, tipY, dipX, dipY, fingerIndex) {
   ctx.fill();
   ctx.stroke();
 
-  // ── 步骤5：底部箍环（金/银圈，套在手指上）──
+  // ── 步骤5：底部箍环 ──
   ctx.fillStyle = style.accentColor;
   ctx.shadowColor = style.accentColor;
-  ctx.shadowBlur = 6;
+  ctx.shadowBlur = s * 5;
   ctx.globalAlpha = 0.85;
   ctx.strokeStyle = style.borderColor;
-  ctx.lineWidth = 1;
+  ctx.lineWidth = Math.max(0.6, s * 0.8);
   ctx.beginPath();
   ctx.ellipse(
     baseX + ux * 2, baseY + uy * 2,
-    baseWidth * 0.52, 8,
+    baseWidth * 0.52, s * 7,
     Math.atan2(uy, ux) + 0.25, 0, Math.PI * 2
   );
   ctx.fill();
   ctx.stroke();
 
-  // ── 步骤6：装饰环1（靠近底部）──
+  // ── 步骤6：装饰环1 ──
   ctx.globalAlpha = 0.55;
   ctx.fillStyle = 'transparent';
   ctx.strokeStyle = style.accentColor;
-  ctx.lineWidth = 0.8;
+  ctx.lineWidth = Math.max(0.5, s * 0.6);
   ctx.shadowColor = style.accentColor;
-  ctx.shadowBlur = 3;
-  const r1X = baseX + ux * guardLength * 0.22;
-  const r1Y = baseY + uy * guardLength * 0.22;
+  ctx.shadowBlur = s * 3;
+  const r1X = baseX + ux * guardLength * 0.2;
+  const r1Y = baseY + uy * guardLength * 0.2;
   ctx.beginPath();
-  ctx.arc(r1X, r1Y, Math.max(baseWidth * 0.38, 5), 0, Math.PI * 2);
+  ctx.arc(r1X, r1Y, Math.max(baseWidth * 0.36, s * 4), 0, Math.PI * 2);
   ctx.stroke();
 
-  // ── 步骤7：装饰环2（中部）──
-  const r2X = baseX + ux * guardLength * 0.48;
-  const r2Y = baseY + uy * guardLength * 0.48;
+  // ── 步骤7：装饰环2 ──
+  const r2X = baseX + ux * guardLength * 0.44;
+  const r2Y = baseY + uy * guardLength * 0.44;
   ctx.beginPath();
-  ctx.arc(r2X, r2Y, Math.max(midWidth * 0.45, 3), 0, Math.PI * 2);
+  ctx.arc(r2X, r2Y, Math.max(midWidth * 0.48, s * 2.5), 0, Math.PI * 2);
   ctx.stroke();
 
   // ── 步骤8：纵向装饰脊线 ──
-  ctx.globalAlpha = 0.25;
+  ctx.globalAlpha = 0.2;
   ctx.strokeStyle = style.tipColor;
-  ctx.lineWidth = 0.5;
+  ctx.lineWidth = Math.max(0.3, s * 0.4);
   ctx.shadowBlur = 0;
   ctx.beginPath();
   ctx.moveTo(baseX, baseY);
-  ctx.quadraticCurveTo(midX + nx * 2, midY + ny * 2, guardTipX, guardTipY);
+  ctx.quadraticCurveTo(midX + nx * s * 1.5, midY + ny * s * 1.5, guardTipX, guardTipY);
   ctx.stroke();
 
   // ── 步骤9：尖端宝石 ──
   ctx.globalAlpha = 0.9;
   ctx.fillStyle = style.tipColor;
   ctx.shadowColor = style.tipColor;
-  ctx.shadowBlur = 10;
+  ctx.shadowBlur = s * 9;
   ctx.beginPath();
-  ctx.arc(guardTipX, guardTipY, 5.5, 0, Math.PI * 2);
+  ctx.arc(guardTipX, guardTipY, Math.max(2.5, s * 4.5), 0, Math.PI * 2);
   ctx.fill();
 
   // ── 步骤10：小指额外小坠饰 ──
-  if (fingerIndex === 1) { // 小指（新数组中 index=1）
+  if (fingerIndex === 1) {
     ctx.fillStyle = style.accentColor;
     ctx.shadowColor = style.accentColor;
-    ctx.shadowBlur = 5;
+    ctx.shadowBlur = s * 4;
     ctx.beginPath();
-    ctx.arc(guardTipX + nx * 5, guardTipY + ny * 5, 3.5, 0, Math.PI * 2);
+    ctx.arc(guardTipX + nx * s * 4, guardTipY + ny * s * 4, Math.max(1.8, s * 2.8), 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -647,6 +748,9 @@ function onHandsResults(results) {
     handDetected = false;
     handLandmarksList = [];
     noHandHint.style.opacity = '1';
+    // 手丢失时重置平滑状态，避免下次出现时跳变
+    smoothedHandScale = null;
+    for (const k in smoothedTips) delete smoothedTips[k];
   }
 }
 
@@ -673,29 +777,46 @@ function render() {
   const h = canvas.height;
 
   // 清宫传统：护甲只戴无名指和小指
+  // 每根手指需要 PIP, DIP, TIP 三个关节
   const fingers = [
-    { tip: 16, dip: 15, name: '无名指' },
-    { tip: 20, dip: 19, name: '小指' },
+    { tip: 16, dip: 15, pip: 14, name: '无名指' },
+    { tip: 20, dip: 19, pip: 18, name: '小指' },
   ];
 
   // ── 遍历每只手，绘制护甲 ──
   handLandmarksList.forEach((lm) => {
+    // 用 wrist 位置生成稳定 handId，跨帧追踪同一只手
+    const wrist = lm[0];
+    const handId = `${Math.round(wrist.x * 10)}_${Math.round(wrist.y * 10)}`;
+
+    // 每只手独立的尺度平滑
+    const rawScale = getHandScale(lm, w, h);
+    if (smoothedHandScales[handId] === undefined) {
+      smoothedHandScales[handId] = rawScale;
+    } else {
+      smoothedHandScales[handId] += SMOOTH_ALPHA * (rawScale - smoothedHandScales[handId]);
+    }
+    const s = smoothedHandScales[handId];
+
     // 绘制每根手指的护甲
     fingers.forEach((finger, idx) => {
-      const tip = lm[finger.tip];
-      const dip = lm[finger.dip];
+      const rawTip = lm[finger.tip];
+      const rawDip = lm[finger.dip];
+      const rawPip = lm[finger.pip];
 
-      // 镜像翻转坐标（因为视频是镜像的）
-      const tipX = (1 - tip.x) * w;
-      const tipY = tip.y * h;
-      const dipX = (1 - dip.x) * w;
-      const dipY = dip.y * h;
+      // 镜像翻转 + 平滑（key 包含 handId 区分左右手）
+      const key = `${handId}_${finger.name}`;
+      const raw = {
+        tipX: (1 - rawTip.x) * w, tipY: rawTip.y * h,
+        dipX: (1 - rawDip.x) * w, dipY: rawDip.y * h,
+        pipX: (1 - rawPip.x) * w, pipY: rawPip.y * h,
+      };
+      const sm = smoothValue(key, raw);
 
-      drawNailGuard(tipX, tipY, dipX, dipY, idx);
+      drawNailGuard(sm.pipX, sm.pipY, sm.dipX, sm.dipY, sm.tipX, sm.tipY, idx, s);
     });
 
-    // ── 手腕闪光 ──
-    const wrist = lm[0];
+    // ── 手腕闪光（复用上方已声明的 wrist）──
     const wristX = (1 - wrist.x) * w;
     const wristY = wrist.y * h;
     ctx.save();
@@ -931,6 +1052,7 @@ function startFallbackMode() {
 // ── 启动 ──
 async function boot() {
   resizeCanvas();
+  updateQuotePosition(); // 立即计算一次
   await startCamera();
   await initMediaPipe();
   requestAnimationFrame(render);
@@ -938,6 +1060,11 @@ async function boot() {
 
 // 页面加载
 window.addEventListener('DOMContentLoaded', boot);
+// 兜底：字体加载完成后重新计算位置
+window.addEventListener('load', () => {
+  setTimeout(updateQuotePosition, 200);
+  setTimeout(updateQuotePosition, 800);
+});
 
 // 处理页面隐藏/显示
 document.addEventListener('visibilitychange', () => {
